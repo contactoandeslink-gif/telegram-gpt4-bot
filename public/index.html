@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Telegram GPT-4 Bot Dashboard</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="/socket.io/socket.io.js"></script>
+    <style>
+        /* Custom scrollbar for logs */
+        ::-webkit-scrollbar { width: 6px; }
+        ::-webkit-scrollbar-track { background: #1f2937; }
+        ::-webkit-scrollbar-thumb { background: #4b5563; border-radius: 4px; }
+        ::-webkit-scrollbar-thumb:hover { background: #6b7280; }
+    </style>
+</head>
+<body class="bg-gray-900 text-gray-100 font-sans min-h-screen flex flex-col items-center py-10 px-4">
+    <div class="max-w-4xl w-full">
+        <!-- Header -->
+        <header class="flex justify-between items-end border-b border-gray-700 pb-4 mb-6">
+            <div>
+                <h1 class="text-3xl font-bold bg-gradient-to-r from-blue-400 to-indigo-500 bg-clip-text text-transparent">Bot Dashboard</h1>
+                <p class="text-gray-400 text-sm mt-1">Monitoreo en tiempo real de interacciones con GPT-4</p>
+            </div>
+            <div class="flex flex-col gap-2 text-sm text-right">
+                <div class="flex items-center justify-end gap-2">
+                    <span class="text-gray-400">Telegram Bot:</span>
+                    <span id="status-bot" class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-yellow-500 animate-pulse"></span> Conectando...</span>
+                </div>
+                <div class="flex items-center justify-end gap-2">
+                    <span class="text-gray-400">OpenAI API:</span>
+                    <span id="status-ai" class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-yellow-500 animate-pulse"></span> Validando...</span>
+                </div>
+            </div>
+        </header>
+
+        <!-- Stats & Info -->
+        <div class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
+            <div class="bg-gray-800 border border-gray-700 rounded-lg p-4 shadow-sm">
+                <span class="text-xs text-gray-400 uppercase tracking-wide">Mensajes Usuarios</span>
+                <p id="stat-user-msgs" class="text-2xl font-semibold mt-1 text-blue-400">0</p>
+            </div>
+            <div class="bg-gray-800 border border-gray-700 rounded-lg p-4 shadow-sm">
+                <span class="text-xs text-gray-400 uppercase tracking-wide">Respuestas GPT-4</span>
+                <p id="stat-ai-msgs" class="text-2xl font-semibold mt-1 text-green-400">0</p>
+            </div>
+            <div class="bg-gray-800 border border-gray-700 rounded-lg p-4 shadow-sm">
+                <span class="text-xs text-gray-400 uppercase tracking-wide">Errores</span>
+                <p id="stat-errors" class="text-2xl font-semibold mt-1 text-red-400">0</p>
+            </div>
+            <div class="bg-gray-800 border border-gray-700 rounded-lg p-4 shadow-sm">
+                <span class="text-xs text-gray-400 uppercase tracking-wide">Uptime (Web)</span>
+                <p id="stat-uptime" class="text-xl font-medium mt-1 text-gray-300">00:00</p>
+            </div>
+        </div>
+
+        <!-- Live Feed Container -->
+        <div class="bg-gray-800 border border-gray-700 rounded-lg shadow-xl overflow-hidden flex flex-col h-[500px]">
+            <div class="bg-gray-900 border-b border-gray-700 px-4 py-3 flex justify-between items-center">
+                <h3 class="font-medium text-gray-300 flex items-center gap-2">
+                    <svg class="w-4 h-4 text-blue-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"></path></svg>
+                    Live Log Feed
+                </h3>
+                <button onclick="document.getElementById('logs').innerHTML = '';" class="text-xs text-gray-500 hover:text-white transition-colors">Limpiar</button>
+            </div>
+            <div id="logs" class="p-4 overflow-y-auto flex-grow flex flex-col gap-3 font-mono text-sm">
+                <div class="text-gray-500 text-center py-4 italic text-sm">Esperando eventos del servidor...</div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Script para Socket.IO -->
+    <script>
+        const socket = io();
+        const logsContainer = document.getElementById('logs');
+        let userMsgs = 0, aiMsgs = 0, errorCount = 0;
+        let bootTime = Date.now();
+
+        // Uptime counter
+        setInterval(() => {
+            const diff = Math.floor((Date.now() - bootTime) / 1000);
+            const m = String(Math.floor(diff / 60)).padStart(2, '0');
+            const s = String(diff % 60).padStart(2, '0');
+            document.getElementById('stat-uptime').innerText = `${m}:${s}`;
+        }, 1000);
+
+        function setStatus(elementId, status) {
+            const el = document.getElementById(elementId);
+            if(status === 'online') {
+                el.innerHTML = '<span class="w-2.5 h-2.5 rounded-full bg-green-500"></span> Conectado';
+                el.className = "flex items-center gap-1.5 text-green-400 font-medium";
+            } else {
+                el.innerHTML = '<span class="w-2.5 h-2.5 rounded-full bg-red-500"></span> Desconectado';
+                el.className = "flex items-center gap-1.5 text-red-400";
+            }
+        }
+
+        socket.on('connect', () => {
+            document.getElementById('logs').innerHTML = ''; // Clear initial message
+            setStatus('status-bot', 'online');
+            setStatus('status-ai', 'online'); // Assuming it's fine if the bot is running
+        });
+
+        socket.on('disconnect', () => {
+            setStatus('status-bot', 'offline');
+            setStatus('status-ai', 'offline');
+            appendLog({ type: 'error', message: 'Desconectado del servidor local (Express).', timestamp: new Date() });
+        });
+
+        socket.on('bot_log', (log) => {
+            // Update stats
+            if(log.type === 'message_user') { userMsgs++; document.getElementById('stat-user-msgs').innerText = userMsgs; }
+            if(log.type === 'message_ai') { aiMsgs++; document.getElementById('stat-ai-msgs').innerText = aiMsgs; }
+            if(log.type === 'error') { errorCount++; document.getElementById('stat-errors').innerText = errorCount; }
+
+            appendLog(log);
+        });
+
+        function appendLog(log) {
+            // Remove 'waiting' message if present
+            const emptyMsg = logsContainer.querySelector('.italic');
+            if (emptyMsg) emptyMsg.remove();
+
+            const div = document.createElement('div');
+            const time = new Date(log.timestamp).toLocaleTimeString([], { hour12: false });
+            
+            let colorClass = "text-gray-300";
+            let bgClass = "bg-gray-800 border-gray-700";
+            let icon = "⚡";
+
+            switch(log.type) {
+                case 'system':
+                    colorClass = "text-purple-300"; bgClass = "bg-purple-900/20 border-purple-800/50"; icon = "⚙️"; break;
+                case 'message_user':
+                    colorClass = "text-blue-300"; bgClass = "bg-blue-900/20 border-blue-800/50"; icon = "💬"; break;
+                case 'message_ai':
+                    colorClass = "text-green-300"; bgClass = "bg-green-900/20 border-green-800/50"; icon = "🤖"; break;
+                case 'error':
+                    colorClass = "text-red-300"; bgClass = "bg-red-900/20 border-red-800/50"; icon = "❌"; break;
+            }
+
+            // HTML Structure for the log entry
+            let dataHtml = '';
+            if (log.data && log.data.message) {
+                dataHtml = `<div class="mt-2 text-gray-200 bg-black/40 p-2 rounded text-sm break-words">${log.data.message}</div>`;
+            }
+
+            div.className = `border rounded p-3 ${bgClass}`;
+            div.innerHTML = `
+                <div class="flex justify-between items-start gap-3">
+                    <div class="flex items-center gap-2 ${colorClass} font-medium">
+                        <span>${icon}</span>
+                        <span>${log.message}</span>
+                    </div>
+                    <span class="text-xs text-gray-500 whitespace-nowrap mt-1">${time}</span>
+                </div>
+                ${dataHtml}
+            `;
+
+            logsContainer.appendChild(div);
+            // Auto scroll to bottom
+            logsContainer.scrollTop = logsContainer.scrollHeight;
+        }
+    </script>
+</body>
+</html>
